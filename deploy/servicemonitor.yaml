@@ -1,0 +1,17 @@
+# Tells the Prometheus Operator to scrape every endpoint behind the demo-app
+# Service. The job label on the scraped series becomes "demo-app" (the Service
+# name), which is what the SLO rules filter on.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: demo-app
+  labels:
+    app: demo-app
+spec:
+  selector:
+    matchLabels:
+      app: demo-app
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 30s
