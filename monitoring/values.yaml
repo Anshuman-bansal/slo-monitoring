@@ -1,0 +1,49 @@
+# Values for prometheus-community/kube-prometheus-stack, chart version 93.2.2.
+# Everything not set here stays at the chart default.
+
+prometheus:
+  prometheusSpec:
+    # The SLO window is 30 days, so keep a little more than that.
+    retention: 31d
+    retentionSize: 18GiB
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          accessModes: ["ReadWriteOnce"]
+          resources:
+            requests:
+              storage: 20Gi
+    resources:
+      requests:
+        cpu: 200m
+        memory: 1Gi
+      limits:
+        memory: 2Gi
+    # By default the operator only picks up ServiceMonitors and rules that
+    # carry this Helm release's label. I turned that off so the app's
+    # ServiceMonitor and the SLO PrometheusRule need no special labels.
+    serviceMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+
+alertmanager:
+  alertmanagerSpec:
+    resources:
+      requests:
+        cpu: 10m
+        memory: 64Mi
+      limits:
+        memory: 128Mi
+
+grafana:
+  # The password comes from a Secret created by hand before the install
+  # (see README), so it is never in git or in the Helm release.
+  admin:
+    existingSecret: grafana-admin
+    userKey: admin-user
+    passwordKey: admin-password
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 256Mi
