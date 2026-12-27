@@ -1,0 +1,13 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Helm charts pulled for local templating
+charts/
+*.tgz
+
+# Editors and OS files
+.DS_Store
+.idea/
+.vscode/
