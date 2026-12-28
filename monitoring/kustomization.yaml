@@ -1,0 +1,21 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# Same namespace as the kube-prometheus-stack release.
+namespace: monitoring
+
+resources:
+  - prometheusrule.yaml
+
+# The Grafana sidecar loads every ConfigMap labelled grafana_dashboard: "1".
+# Kustomize builds that ConfigMap straight from the JSON file, so the
+# dashboard stays a normal file I can import into Grafana by hand too.
+configMapGenerator:
+  - name: demo-app-slo-dashboard
+    files:
+      - dashboards/demo-app-slo.json
+    options:
+      labels:
+        grafana_dashboard: "1"
+      # A fixed name is easier to find; the sidecar notices changes anyway.
+      disableNameSuffixHash: true
