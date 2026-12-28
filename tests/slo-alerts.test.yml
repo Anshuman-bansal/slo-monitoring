@@ -1,0 +1,169 @@
+# promtool unit tests for monitoring/rules/slo.rules.yml.
+# Run: promtool test rules tests/slo-alerts.test.yml
+#
+# Series notation: "0+900x60" means start at 0 and add 900 every interval,
+# 60 times. "0x120" means the value stays 0 for 120 intervals.
+# With interval 1m, "+900" is 900 requests a minute.
+#
+# Error budget is 0.005, so the thresholds are:
+#   fast   14.4x = 7.2% errors over 1h and 5m
+#   medium    6x = 3%   errors over 6h and 30m
+#   slow      3x = 1.5% errors over 1d and 2h
+
+rule_files:
+  - ../monitoring/rules/slo.rules.yml
+
+evaluation_interval: 1m
+
+tests:
+  # 0.1% errors is well inside the SLO. Nothing should fire.
+  # The /healthz series fails all the time on purpose: it is not part of
+  # the SLI, so it must not change anything.
+  - interval: 1m
+    input_series:
+      - series: 'http_requests_total{job="demo-app",route="/",code="200"}'
+        values: '0+999x1560'
+      - series: 'http_requests_total{job="demo-app",route="/",code="500"}'
+        values: '0+1x1560'
+      - series: 'http_requests_total{job="demo-app",route="/healthz",code="500"}'
+        values: '0+1000x1560'
+    promql_expr_test:
+      - expr: slo:http_error_ratio:rate1h
+        eval_time: 2h
+        exp_samples:
+          - labels: 'slo:http_error_ratio:rate1h'
+            value: 0.001
+      - expr: slo:http_error_ratio:rate5m
+        eval_time: 2h
+        exp_samples:
+          - labels: 'slo:http_error_ratio:rate5m'
+            value: 0.001
+    alert_rule_test:
+      - alertname: DemoAppErrorBudgetFastBurn
+        eval_time: 2h
+        exp_alerts: []
+      - alertname: DemoAppErrorBudgetMediumBurn
+        eval_time: 7h
+        exp_alerts: []
+      - alertname: DemoAppErrorBudgetSlowBurn
+        eval_time: 25h
+        exp_alerts: []
+
+  # Two quiet hours, then 10% of requests fail. The fast burn page should
+  # wait until the 1h window agrees, then fire.
+  - interval: 1m
+    input_series:
+      - series: 'http_requests_total{job="demo-app",route="/",code="200"}'
+        values: '0+900x180'
+      - series: 'http_requests_total{job="demo-app",route="/",code="500"}'
+        values: '0x120 100+100x59'
+    alert_rule_test:
+      - alertname: DemoAppErrorBudgetFastBurn
+        eval_time: 2h10m
+        exp_alerts: []
+      - alertname: DemoAppErrorBudgetFastBurn
+        eval_time: 3h
+        exp_alerts:
+          - exp_labels:
+              severity: page
+              slo: availability
+            exp_annotations:
+              summary: demo-app is burning its error budget 14.4x too fast (2% of the 30 day budget in 1 hour).
+              runbook_url: https://github.com/example-org/slo-monitoring/blob/main/docs/slo.md#fast-burn
+
+  # A 30 minute spike of about 18% errors that then stops. While it is
+  # happening the page fires. Once it stops, the 1h window still looks bad
+  # but the 5m window is clean, so the page resolves. This is the reason
+  # for having two windows.
+  - interval: 1m
+    input_series:
+      - series: 'http_requests_total{job="demo-app",route="/",code="200"}'
+        values: '0+900x60'
+      - series: 'http_requests_total{job="demo-app",route="/",code="500"}'
+        values: '0+200x30 6000x30'
+    promql_expr_test:
+      # At 1h the long window is still over the threshold ("> bool" gives 1 for true)...
+      - expr: slo:http_error_ratio:rate1h > bool (14.4 * 0.005)
+        eval_time: 1h
+        exp_samples:
+          - labels: '{}'
+            value: 1
+      # ...but the short window has gone back to zero.
+      - expr: slo:http_error_ratio:rate5m
+        eval_time: 1h
+        exp_samples:
+          - labels: 'slo:http_error_ratio:rate5m'
+            value: 0
+    alert_rule_test:
+      - alertname: DemoAppErrorBudgetFastBurn
+        eval_time: 25m
+        exp_alerts:
+          - exp_labels:
+              severity: page
+              slo: availability
+            exp_annotations:
+              summary: demo-app is burning its error budget 14.4x too fast (2% of the 30 day budget in 1 hour).
+              runbook_url: https://github.com/example-org/slo-monitoring/blob/main/docs/slo.md#fast-burn
+      - alertname: DemoAppErrorBudgetFastBurn
+        eval_time: 1h
+        exp_alerts: []
+
+  # 4% errors for 8 hours: too slow for the fast page, enough for the
+  # medium one.
+  - interval: 1m
+    input_series:
+      - series: 'http_requests_total{job="demo-app",route="/",code="200"}'
+        values: '0+960x480'
+      - series: 'http_requests_total{job="demo-app",route="/",code="500"}'
+        values: '0+40x480'
+    alert_rule_test:
+      - alertname: DemoAppErrorBudgetFastBurn
+        eval_time: 7h
+        exp_alerts: []
+      - alertname: DemoAppErrorBudgetMediumBurn
+        eval_time: 7h
+        exp_alerts:
+          - exp_labels:
+              severity: page
+              slo: availability
+            exp_annotations:
+              summary: demo-app is burning its error budget 6x too fast (5% of the 30 day budget in 6 hours).
+              runbook_url: https://github.com/example-org/slo-monitoring/blob/main/docs/slo.md#medium-burn
+
+  # 2% errors for 26 hours: nobody gets woken up, but a ticket is opened.
+  - interval: 1m
+    input_series:
+      - series: 'http_requests_total{job="demo-app",route="/",code="200"}'
+        values: '0+980x1560'
+      - series: 'http_requests_total{job="demo-app",route="/",code="500"}'
+        values: '0+20x1560'
+    alert_rule_test:
+      - alertname: DemoAppErrorBudgetFastBurn
+        eval_time: 25h
+        exp_alerts: []
+      - alertname: DemoAppErrorBudgetMediumBurn
+        eval_time: 25h
+        exp_alerts: []
+      - alertname: DemoAppErrorBudgetSlowBurn
+        eval_time: 25h
+        exp_alerts:
+          - exp_labels:
+              severity: ticket
+              slo: availability
+            exp_annotations:
+              summary: demo-app is burning its error budget 3x too fast (10% of the 30 day budget in 1 day).
+              runbook_url: https://github.com/example-org/slo-monitoring/blob/main/docs/slo.md#slow-burn
+
+  # Latency SLI: 96 of every 100 requests finish within 300ms.
+  - interval: 1m
+    input_series:
+      - series: 'http_request_duration_seconds_bucket{job="demo-app",route="/",le="0.3"}'
+        values: '0+96x60'
+      - series: 'http_request_duration_seconds_count{job="demo-app",route="/"}'
+        values: '0+100x60'
+    promql_expr_test:
+      - expr: slo:http_latency_good_ratio:rate5m
+        eval_time: 30m
+        exp_samples:
+          - labels: 'slo:http_latency_good_ratio:rate5m'
+            value: 0.96
